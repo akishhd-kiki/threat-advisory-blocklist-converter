@@ -1,6 +1,4 @@
-## Screenshot
 
-![Threat Advisory to Blocklist Converter](docs/screenshot.png)
 # Advisory to blocklist
 
 Turn a threat advisory into the exact blocklist file your EDR or firewall will accept.
