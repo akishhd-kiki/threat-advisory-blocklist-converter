@@ -73,6 +73,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .stat .l{font-size:11.5px;color:var(--ink-soft);margin-top:1px}
 .stat.flag .n{color:var(--warn)}
 .stat.dup .n{color:var(--ink-faint)}
+.stat.seen .n{color:var(--accent)}
 </style>
 <section class="stats" id="stats" aria-label="Extraction summary"></section>
 
@@ -108,12 +109,12 @@ textarea#src{width:100%;min-height:290px;resize:vertical;border:1px solid var(--
   </header>
   <div class="body">
     <label for="src" style="display:block;font-size:12.5px;color:var(--ink-soft);margin-bottom:6px">
-      Paste the advisory text. Defanged indicators such as <code style="font-family:var(--mono)">1[.]2[.]3[.]4</code> and <code style="font-family:var(--mono)">hxxp://</code> are read correctly.
+      Paste the advisory text, or open a PDF, Excel or Word file. Defanged indicators such as <code style="font-family:var(--mono)">1[.]2[.]3[.]4</code> and <code style="font-family:var(--mono)">hxxp://</code> are read correctly.
     </label>
     <textarea id="src" spellcheck="false" placeholder="Paste advisory text, IOC tables, or a plain list of indicators..."></textarea>
     <div class="row mt">
       <button class="btn primary" id="btnParse">Extract indicators</button>
-      <label class="btn sm" style="cursor:pointer">Open file<input type="file" id="fileIn" accept=".txt,.csv,.json,.md,.log" hidden></label>
+      <label class="btn sm" style="cursor:pointer">Open file<input type="file" id="fileIn" accept=".txt,.csv,.tsv,.json,.md,.log,.xml,.pdf,.xlsx,.xls,.docx" hidden></label>
       <span id="parseNote" style="font-size:12.5px;color:var(--ink-faint)"></span>
     </div>
   </div>
@@ -171,7 +172,17 @@ fieldset legend{font-size:11.5px;font-weight:600;letter-spacing:.06em;text-trans
       <legend>Handling</legend>
       <label class="fld"><input type="checkbox" id="oExpand"><span>Expand CIDR ranges into individual addresses <em style="color:var(--ink-faint);font-style:normal">(Falcon needs this)</em></span></label>
       <label class="fld"><input type="checkbox" id="oDropRedundant" checked><span>Drop host addresses already inside a listed range</span></label>
-      <label class="fld"><input type="checkbox" id="oFlagged" checked><span>Exclude flagged cloud, CDN and ISP addresses</span></label>
+      <label class="fld"><input type="checkbox" id="oFlagged" checked><span>Exclude CDN and ISP addresses <em style="color:var(--ink-faint);font-style:normal">(shared proxies and broadband pools)</em></span></label>
+      <label class="fld"><input type="checkbox" id="oSort" checked><span>Sort numerically <em style="color:var(--ink-faint);font-style:normal">(stable diffs in version control)</em></span></label>
+      <label class="fld"><input type="checkbox" id="oHeader"><span>Add a provenance comment header <em style="color:var(--ink-faint);font-style:normal">(where the format allows comments)</em></span></label>
+      <div style="margin-top:9px;padding-top:9px;border-top:1px solid var(--line)">
+        <div style="font-size:12px;color:var(--ink-soft);margin-bottom:5px">Enrichment join (optional)</div>
+        <div class="row">
+          <label class="btn sm" style="cursor:pointer">Load enrichment file<input type="file" id="enrichIn" accept=".csv,.json" hidden></label>
+          <span id="enrichNote" style="font-size:11.5px;color:var(--ink-faint)">None loaded</span>
+        </div>
+        <p class="sub" style="margin:6px 0 0;font-size:11.5px">A CSV or JSON export from VirusTotal, AbuseIPDB, GreyNoise or your own TIP. Rows are matched on an IP or indicator column and merged into the description and the Inspector.</p>
+      </div>
     </fieldset>
   </div>
 </section>
@@ -208,6 +219,7 @@ table.insp tr:last-child td{border-bottom:0}
     <h2>3 &middot; Generated file</h2>
     <div class="row">
       <span id="outMeta" style="font-family:var(--mono);font-size:11px;color:var(--ink-faint)"></span>
+      <button class="btn sm" id="btnRecord">Record to history</button>
       <button class="btn sm" id="btnCopy">Copy</button>
       <button class="btn sm" id="btnDl" hidden>Download</button>
     </div>
@@ -216,6 +228,7 @@ table.insp tr:last-child td{border-bottom:0}
     <div class="tabs" role="tablist">
       <button class="tab on" data-view="out" role="tab">Output</button>
       <button class="tab" data-view="insp" role="tab">Inspector</button>
+      <button class="tab" data-view="hist" role="tab">History</button>
     </div>
     <div id="viewOut">
       <div class="chips" id="chips"></div>
@@ -224,6 +237,17 @@ table.insp tr:last-child td{border-bottom:0}
     </div>
     <div id="viewInsp" hidden>
       <div style="overflow-x:auto"><table class="insp" id="inspTable"></table></div>
+    </div>
+    <div id="viewHist" hidden>
+      <div class="row" style="margin-bottom:11px">
+        <input class="inp" id="histFind" placeholder="Filter by indicator, action, target or source"
+               spellcheck="false" style="flex:1;min-width:180px;font-family:var(--sans)">
+        <button class="btn sm" id="btnHistExport">Export</button>
+        <label class="btn sm" style="cursor:pointer">Import<input type="file" id="histIn" accept=".json" hidden></label>
+        <button class="btn sm" id="btnHistClear">Clear</button>
+      </div>
+      <p class="sub" id="histNote" style="margin-bottom:9px"></p>
+      <div style="overflow-x:auto"><table class="insp" id="histTable"></table></div>
     </div>
   </div>
 </section>
@@ -234,36 +258,41 @@ table.insp tr:last-child td{border-bottom:0}
 <script>
 "use strict";
 
-/* ---------- reference data ---------------------------------------------- */
-/* Indicative ownership ranges, used only to warn before blocking. Not exhaustive,
-   and not a substitute for a live RDAP lookup. */
+/* ---------- reference data ----------------------------------------------
+   Indicative ownership ranges with ASN, used to warn before blocking.
+   Not exhaustive, and no substitute for a live RDAP or BGP lookup.        */
 const OWNERS = [
-  ["Google",     "cloud", ["8.8.4.0/24","8.8.8.0/24","8.34.208.0/20","8.35.192.0/20","8.228.0.0/14","8.232.0.0/14","8.236.0.0/15",
-                           "34.0.0.0/9","34.128.0.0/10","35.184.0.0/13","35.192.0.0/11","35.224.0.0/12",
-                           "35.240.0.0/13","104.196.0.0/14","136.64.0.0/11","136.112.0.0/12","142.250.0.0/15",
+  ["Google",     "cloud","AS15169", ["8.8.4.0/24","8.8.8.0/24","8.34.208.0/20","8.35.192.0/20",
+                           "8.228.0.0/14","8.232.0.0/14","8.236.0.0/15","34.0.0.0/9","34.128.0.0/10",
+                           "35.184.0.0/13","35.192.0.0/11","35.224.0.0/12","35.240.0.0/13",
+                           "104.196.0.0/14","136.64.0.0/11","136.112.0.0/12","142.250.0.0/15",
                            "172.217.0.0/16","216.58.192.0/19"]],
-  ["Amazon AWS", "cloud", ["3.0.0.0/8","13.32.0.0/15","15.177.0.0/16","18.32.0.0/11","35.71.0.0/16",
-                           "35.80.0.0/12","44.192.0.0/10","52.0.0.0/11","54.64.0.0/11","54.144.0.0/12",
-                           "54.160.0.0/11","54.224.0.0/12","99.77.0.0/18","107.20.0.0/14"]],
-  ["Microsoft Azure","cloud",["13.64.0.0/11","20.0.0.0/8","40.64.0.0/10","52.224.0.0/11","104.40.0.0/13","168.61.0.0/16"]],
-  ["Cloudflare", "cdn",   ["104.16.0.0/12","172.64.0.0/13","162.158.0.0/15","173.245.48.0/20",
-                           "188.114.96.0/20","190.93.240.0/20","197.234.240.0/22","198.41.128.0/17","131.0.72.0/22"]],
-  ["Akamai",     "cdn",   ["23.32.0.0/11","23.192.0.0/11","104.64.0.0/10","184.24.0.0/13"]],
-  ["Fastly",     "cdn",   ["151.101.0.0/16","199.232.0.0/16"]],
-  ["Comcast",    "isp",   ["73.0.0.0/8","98.192.0.0/10","67.160.0.0/11"]],
-  ["AT&T",       "isp",   ["99.0.0.0/10","76.192.0.0/10","107.192.0.0/10"]],
-  ["Verizon",    "isp",   ["71.160.0.0/11","96.224.0.0/11","173.48.0.0/12"]],
-  ["Charter Spectrum","isp",["66.68.0.0/14","97.76.0.0/14","174.96.0.0/12"]],
-  ["BT",         "isp",   ["81.128.0.0/10","86.128.0.0/10","109.144.0.0/12"]],
-  ["Virgin Media","isp",  ["62.252.0.0/16","81.96.0.0/13","82.0.0.0/12"]],
-  ["Sky Broadband","isp", ["2.216.0.0/13","90.192.0.0/11","176.24.0.0/13"]],
-  ["TalkTalk",   "isp",   ["77.96.0.0/12","62.24.0.0/17"]],
-  ["Contabo",    "vps",   ["37.60.240.0/20","62.171.128.0/17","86.48.0.0/22","109.205.176.0/22",
-                           "144.91.64.0/18","161.97.64.0/18","161.97.128.0/17","167.86.64.0/18",
-                           "169.58.0.0/17","173.212.192.0/18","207.180.192.0/18","13.140.128.0/18"]],
-  ["DigitalOcean","vps",  ["104.131.0.0/16","134.209.0.0/16","142.93.0.0/16","159.65.0.0/16","165.227.0.0/16","167.99.0.0/16"]],
-  ["Vultr",      "vps",   ["45.32.0.0/16","45.63.0.0/16","45.76.0.0/16","108.61.0.0/16","149.28.0.0/16"]],
-  ["Hetzner",    "vps",   ["5.9.0.0/16","78.46.0.0/15","88.99.0.0/16","116.202.0.0/16","142.132.0.0/17","167.233.0.0/16"]],
+  ["Amazon AWS", "cloud","AS16509", ["3.0.0.0/8","13.32.0.0/15","15.177.0.0/16","18.32.0.0/11",
+                           "35.71.0.0/16","35.80.0.0/12","44.192.0.0/10","52.0.0.0/11","54.64.0.0/11",
+                           "54.144.0.0/12","54.160.0.0/11","54.224.0.0/12","99.77.0.0/18","107.20.0.0/14"]],
+  ["Microsoft Azure","cloud","AS8075",["13.64.0.0/11","20.0.0.0/8","40.64.0.0/10","52.224.0.0/11",
+                           "104.40.0.0/13","168.61.0.0/16"]],
+  ["Cloudflare", "cdn",  "AS13335", ["104.16.0.0/12","172.64.0.0/13","162.158.0.0/15","173.245.48.0/20",
+                           "188.114.96.0/20","190.93.240.0/20","197.234.240.0/22","198.41.128.0/17",
+                           "131.0.72.0/22","141.101.64.0/18","108.162.192.0/18"]],
+  ["Akamai",     "cdn",  "AS20940", ["23.32.0.0/11","23.192.0.0/11","104.64.0.0/10","184.24.0.0/13"]],
+  ["Fastly",     "cdn",  "AS54113", ["151.101.0.0/16","199.232.0.0/16"]],
+  ["Comcast",    "isp",  "AS7922",  ["73.0.0.0/8","98.192.0.0/10","67.160.0.0/11"]],
+  ["AT&T",       "isp",  "AS7018",  ["99.0.0.0/10","76.192.0.0/10","107.192.0.0/10"]],
+  ["Verizon",    "isp",  "AS701",   ["71.160.0.0/11","96.224.0.0/11","173.48.0.0/12"]],
+  ["Charter Spectrum","isp","AS20115",["66.68.0.0/14","97.76.0.0/14","174.96.0.0/12"]],
+  ["BT",         "isp",  "AS2856",  ["81.128.0.0/10","86.128.0.0/10","109.144.0.0/12"]],
+  ["Virgin Media","isp", "AS5089",  ["62.252.0.0/16","81.96.0.0/13","82.0.0.0/12"]],
+  ["Sky Broadband","isp","AS5607",  ["2.216.0.0/13","90.192.0.0/11","176.24.0.0/13"]],
+  ["TalkTalk",   "isp",  "AS13285", ["77.96.0.0/12","62.24.0.0/17"]],
+  ["Contabo",    "vps",  "AS51167", ["13.140.128.0/18","37.60.240.0/20","62.171.128.0/17","86.48.0.0/22",
+                           "109.205.176.0/22","144.91.64.0/18","161.97.64.0/18","161.97.128.0/17",
+                           "167.86.64.0/18","169.58.0.0/17","173.212.192.0/18","207.180.192.0/18"]],
+  ["DigitalOcean","vps", "AS14061", ["104.131.0.0/16","134.209.0.0/16","142.93.0.0/16","159.65.0.0/16",
+                           "165.227.0.0/16","167.99.0.0/16"]],
+  ["Vultr",      "vps",  "AS20473", ["45.32.0.0/16","45.63.0.0/16","45.76.0.0/16","108.61.0.0/16","149.28.0.0/16"]],
+  ["Hetzner",    "vps",  "AS24940", ["5.9.0.0/16","78.46.0.0/15","88.99.0.0/16","116.202.0.0/16",
+                           "142.132.0.0/17","167.233.0.0/16"]],
 ];
 const RISK = {
   cloud:["w","Shared cloud host. Block the single address only, never the range."],
@@ -277,17 +306,22 @@ const toInt = ip => ip.split(".").reduce((a,o)=>(a<<8>>>0)+(+o),0)>>>0;
 const toIp  = n  => [n>>>24,(n>>>16)&255,(n>>>8)&255,n&255].join(".");
 const netOf = (ip,bits) => bits===0 ? 0 : (toInt(ip) & (~0 << (32-bits)))>>>0;
 const sizeOf= bits => Math.pow(2,32-bits);
-const validIp = ip => ip.split(".").length===4 && ip.split(".").every(o=>o!==""&&+o>=0&&+o<=255&&String(+o)===o.replace(/^0+(?=\d)/,""));
+const maskOf= bits => bits===0 ? "0.0.0.0" : toIp((~0<<(32-bits))>>>0);
+const validIp = ip => ip.split(".").length===4 &&
+  ip.split(".").every(o=>o!==""&&+o>=0&&+o<=255&&String(+o)===o.replace(/^0+(?=\d)/,""));
 
 function classify(ip){
   const n = toInt(ip);
-  for(const [name,kind,nets] of OWNERS)
+  for(const [name,kind,asn,nets] of OWNERS)
     for(const c of nets){
       const [b,bits]=c.split("/");
-      if((n & (~0<<(32-+bits)))>>>0 === netOf(b,+bits)) return {name,kind};
+      if((n & (~0<<(32-+bits)))>>>0 === netOf(b,+bits)) return {name,kind,asn};
     }
   return null;
 }
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{
+      const r=Math.random()*16|0; return (c==="x"?r:(r&0x3|0x8)).toString(16);}));
 
 /* ---------- extraction --------------------------------------------------- */
 function refang(t){
@@ -296,8 +330,43 @@ function refang(t){
           .replace(/h(?:xx|XX|tt)p(s?):\/\//gi,(m,s)=>"http"+(s||"")+"://")
           .replace(/\[at\]|\(at\)/gi,"@");
 }
+/* STIX 2.1 bundle or TAXII 2.1 envelope: pull indicator values out of patterns */
+function fromStix(obj){
+  const objs = Array.isArray(obj) ? obj : (obj.objects || []);
+  const out = [];
+  for(const o of objs){
+    if(!o || typeof o !== "object") continue;
+    if(o.type === "indicator" && typeof o.pattern === "string"){
+      for(const m of o.pattern.matchAll(/(ipv4-addr|ipv6-addr|domain-name|url|file):(?:value|hashes\.'?[\w-]+'?)\s*(?:=|IN|LIKE)\s*'([^']+)'/gi))
+        out.push(m[2]);
+      for(const m of o.pattern.matchAll(/'([^']+)'/g))
+        if(!out.includes(m[1])) out.push(m[1]);
+    }
+    /* Cyber-observable SCOs, as a TAXII feed may carry them directly */
+    if(o.type === "ipv4-addr" || o.type === "ipv6-addr" || o.type === "domain-name") out.push(o.value);
+    if(o.type === "url" && o.value) out.push(o.value);
+    if(o.type === "file" && o.hashes) for(const h of Object.values(o.hashes)) out.push(h);
+  }
+  return out.join("\n");
+}
+function detectStructured(raw){
+  const t = raw.trim();
+  if(!t.startsWith("{") && !t.startsWith("[")) return null;
+  try{
+    const o = JSON.parse(t);
+    const isStix = o.type === "bundle" || Array.isArray(o.objects) || Array.isArray(o);
+    if(!isStix) return null;
+    const kind = o.type === "bundle" ? "STIX 2.1 bundle"
+               : (("more" in o) || ("next" in o)) ? "TAXII 2.1 envelope" : "STIX objects";
+    return {kind, text: fromStix(o), count:(o.objects||o||[]).length};
+  }catch{ return null; }
+}
 function extract(raw){
-  const t = refang(raw);
+  let note = "";
+  const structured = detectStructured(raw);
+  const t = refang(structured ? structured.text : raw);
+  if(structured) note = structured.kind + " \u00b7 " + structured.count + " objects";
+
   const grab = (re,test) => {
     const out=new Set();
     for(const m of t.matchAll(re)) { const v=m[0]; if(!test||test(v)) out.add(v); }
@@ -308,14 +377,15 @@ function extract(raw){
   const cidrs=[], hosts=new Set();
   for(const c of cidrsRaw){
     const [b,bits]=c.split("/");
-    if(+bits===32) hosts.add(b); else cidrs.push({cidr:toIp(netOf(b,+bits))+"/"+bits, base:netOf(b,+bits), bits:+bits});
+    if(+bits===32) hosts.add(b);
+    else cidrs.push({cidr:toIp(netOf(b,+bits))+"/"+bits, base:netOf(b,+bits), bits:+bits});
   }
-  // remove CIDR text first so a range's network address is not also read as a host
   const bare = t.replace(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}(?![\d.])/g," ");
   for(const m of bare.matchAll(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g))
     if(validIp(m[0])) hosts.add(m[0]);
 
   return {
+    note,
     cidrs: cidrs.filter((c,i,a)=>a.findIndex(x=>x.cidr===c.cidr)===i),
     hosts: [...hosts],
     domains: grab(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|ru|cn|info|biz|top|xyz|online|site|club|shop|live|icu|cc|me|co|uk|de|nl|fr|in|ir|tk|ml|ga|cf|pw|su|ws|cyou|sbs|fun)\b/gi,
@@ -325,6 +395,39 @@ function extract(raw){
     sha1:   grab(/\b[a-f0-9]{40}\b/gi),
     md5:    grab(/\b[a-f0-9]{32}\b/gi),
   };
+}
+
+/* ---------- enrichment join ---------------------------------------------- */
+let enrichMap = new Map();
+function loadEnrichment(text, name){
+  enrichMap = new Map();
+  const t = text.trim();
+  const add = (k,v) => { if(k && validIp(String(k).split("/")[0])) enrichMap.set(String(k).trim(), v); };
+  try{
+    if(t.startsWith("{") || t.startsWith("[")){
+      const o = JSON.parse(t);
+      const rows = Array.isArray(o) ? o : (o.data || o.results || o.indicators || []);
+      for(const r of rows){
+        const k = r.ip || r.indicator || r.ipAddress || r.value || r.address;
+        add(k, Object.entries(r).filter(([kk])=>kk!=="ip"&&kk!=="indicator")
+               .slice(0,4).map(([kk,vv])=>kk+"="+vv).join(" "));
+      }
+    } else {
+      const lines = t.split(/\r?\n/).filter(Boolean);
+      const head = lines[0].split(",").map(h=>h.trim().replace(/^"|"$/g,""));
+      const ipCol = head.findIndex(h=>/^(ip|indicator|ip_?address|address|value)$/i.test(h));
+      for(const line of lines.slice(1)){
+        const cells = line.split(",").map(c=>c.trim().replace(/^"|"$/g,""));
+        const k = ipCol >= 0 ? cells[ipCol] : cells[0];
+        add(k, head.map((h,i)=>i===ipCol?null:(cells[i]?h+"="+cells[i]:null))
+                   .filter(Boolean).slice(0,4).join(" "));
+      }
+    }
+  }catch(e){ enrichMap = new Map(); }
+  $("enrichNote").textContent = enrichMap.size
+    ? enrichMap.size.toLocaleString()+" rows from "+name
+    : "Could not read "+name+" \u2014 expected a CSV with an ip column, or JSON records";
+  if(parsed) render();
 }
 
 /* ---------- analysis ----------------------------------------------------- */
@@ -337,12 +440,95 @@ function analyse(x){
     else {
       const o = classify(ip);
       standalone.push({ip,owner:o});
-      if(o && RISK[o.kind][0]!=="g") flagged.push({ip,owner:o});
+      if(o && RISK[o.kind][0]==="c") flagged.push({ip,owner:o});
     }
   }
   const cidrInfo = x.cidrs.map(c=>({...c, owner:classify(toIp(c.base)), count:sizeOf(c.bits)}));
   return {inRange, standalone, flagged, cidrInfo,
           expanded: cidrInfo.reduce((a,c)=>a+c.count,0)};
+}
+
+/* ---------- history ------------------------------------------------------
+   Kept in this browser only, so it works in an artifact, on GitHub Pages and
+   from file:// alike, and no indicator ever leaves the machine. Export to JSON
+   to move it between machines or keep it in version control.                */
+const HKEY="advisory-to-blocklist.history.v1";
+const HCAP=20000;
+function histLoad(){
+  try{ const r=localStorage.getItem(HKEY); return r?JSON.parse(r):{}; }
+  catch{ return {}; }
+}
+function histSave(h){
+  try{ localStorage.setItem(HKEY,JSON.stringify(h)); return true; }
+  catch{ return false; }
+}
+let history_ = histLoad();
+
+function histRecord(){
+  if(!report) return;
+  const now=new Date().toISOString().slice(0,10);
+  const act=$("vAction").value;
+  const tgt=(TARGETS.find(x=>x.id===target)||{}).nm||target;
+  const src=$("vSource").value.trim()||"advisory";
+  /* the source indicators, never an expansion - a /17 would fill the store */
+  const items=[...report.cidrInfo.map(c=>c.cidr), ...report.standalone.map(s=>s.ip)];
+  let added=0, updated=0;
+  for(const v of items){
+    const r=history_[v];
+    if(r){ r.last=now; r.times++; updated++; }
+    else {
+      if(Object.keys(history_).length>=HCAP) break;
+      history_[v]={first:now,last:now,times:1,actions:[],targets:[],sources:[]};
+      added++;
+    }
+    const e=history_[v];
+    for(const [k,val] of [["actions",act],["targets",tgt],["sources",src]])
+      if(!e[k].includes(val)) e[k].push(val);
+  }
+  const ok=histSave(history_);
+  const b=$("btnRecord");
+  b.textContent = !ok ? "Storage unavailable"
+    : added+" new, "+updated+" seen again";
+  setTimeout(()=>b.textContent="Record to history",2600);
+  renderHistory(); render();
+}
+const histSeen = v => history_[v];
+function histCount(){
+  if(!report) return 0;
+  return [...report.cidrInfo.map(c=>c.cidr), ...report.standalone.map(s=>s.ip)]
+         .filter(v=>history_[v]).length;
+}
+function renderHistory(){
+  const q=($("histFind").value||"").toLowerCase().trim();
+  const rows=Object.entries(history_)
+    .filter(([v,r])=>!q || v.toLowerCase().includes(q) ||
+      [...r.actions,...r.targets,...r.sources].join(" ").toLowerCase().includes(q))
+    .sort((a,b)=> b[1].last.localeCompare(a[1].last) ||
+      (toInt(a[0].split("/")[0])-toInt(b[0].split("/")[0])));
+  const n=Object.keys(history_).length;
+  $("histNote").textContent = n
+    ? n.toLocaleString()+" indicators recorded"+(q?", "+rows.length.toLocaleString()+" matching":"")+
+      ". Stored in this browser only \u2014 export to keep a copy."
+    : "Nothing recorded yet. Generate a file, then select Record to history.";
+  const tb=$("histTable"); tb.textContent="";
+  if(!rows.length) return;
+  const head=el("tr");
+  for(const h of ["Indicator","First added","Last added","Times","Action","Target","Source"])
+    head.append(el("th",null,h));
+  const thead=el("thead"); thead.append(head); tb.append(thead);
+  const body=el("tbody");
+  for(const [v,r] of rows.slice(0,500)){
+    const tr=el("tr");
+    for(const c of [v,r.first,r.last,String(r.times),
+                    r.actions.join(", "),r.targets.join(", "),r.sources.join(", ")])
+      tr.append(el("td",null,c));
+    body.append(tr);
+  }
+  tb.append(body);
+  if(rows.length>500){
+    const tr=el("tr"); const td=el("td",null,"\u2026 "+(rows.length-500).toLocaleString()+" more, narrow the filter");
+    td.setAttribute("colspan","7"); tr.append(td); body.append(tr);
+  }
 }
 
 /* ---------- targets ------------------------------------------------------ */
@@ -351,13 +537,18 @@ const FIELDS = [
   ["proto","IP protocol"], ["desc","Description"], ["sev","Severity"],
   ["exp","Expiration"], ["src","Source"],
 ];
+const esc = s => /[",\n]/.test(s) ? '"'+String(s).replace(/"/g,'""')+'"' : String(s);
+/* Defender has no Critical tier; Cortex uses INFO rather than INFORMATIONAL */
+const SEV_MDE    = {informational:"Informational",low:"Low",medium:"Medium",high:"High",critical:"High"};
+const SEV_CORTEX = {informational:"INFO",low:"LOW",medium:"MEDIUM",high:"HIGH",critical:"CRITICAL"};
+
 const TARGETS = [
-  {id:"falcon", cat:"EDR", nm:"CrowdStrike Falcon", ext:"txt", mime:"text/plain",
+  {id:"falcon", cat:"EDR", nm:"CrowdStrike Falcon", ext:"txt", mime:"text/plain", cap:10000,
    ds:"Bare addresses, one per line. Falcon rejects CIDR and ignores extra columns.",
-   fields:[], forceExpand:true,
+   fields:[], forceExpand:true, comment:null,
    build:(d)=>d.list.map(e=>e.ip).join("\n")},
 
-  {id:"falconapi", cat:"EDR", nm:"Falcon IOC API", ext:"json", mime:"application/json",
+  {id:"falconapi", cat:"EDR", nm:"Falcon IOC API", ext:"json", mime:"application/json", cap:10000,
    ds:"JSON body for POST /iocs/entities/indicators/v1. Detect only; Falcon has no prevent for IPs.",
    fields:["desc","sev","exp","src"], forceExpand:true,
    build:(d,f,v)=>JSON.stringify({indicators:d.list.map(e=>{
@@ -366,19 +557,51 @@ const TARGETS = [
       if(f.src)o.source=v.source; if(f.exp&&v.expIso)o.expiration=v.expIso;
       return o;})},null,1)},
 
-  {id:"edl", cat:"Firewall", nm:"Palo Alto EDL", ext:"txt", mime:"text/plain",
+  {id:"defender", cat:"EDR", nm:"Microsoft Defender", ext:"csv", mime:"text/csv", cap:500,
+   ds:"Portal CSV for Settings \u2192 Endpoints \u2192 Indicators. CIDR is not supported, so ranges are expanded. 500 rows per import.",
+   fields:["action","desc","sev","exp","rule"], forceExpand:true,
+   build:(d,f,v)=>{
+     const cols=["IndicatorType","IndicatorValue","ExpirationTime","Action","Severity",
+                 "Title","Description","RecommendedActions","RbacGroups","Category",
+                 "MitreTechniques","GenerateAlert"];
+     const act = {block:"Block",deny:"Block",detect:"Audit",alert:"Audit"}[v.action]||"Block";
+     const rows=d.list.map((e,i)=>[
+       "IpAddress", e.ip,
+       f.exp && v.expIso ? v.expIso : "",
+       f.action ? act : "Block",
+       f.sev ? SEV_MDE[v.sev] : "Informational",
+       f.rule ? v.prefix+"-"+String(i+1).padStart(3,"0") : v.source,
+       f.desc ? v.descOf(e) : "",
+       "", "", "", "", "true",
+     ].map(esc).join(","));
+     return [cols.join(","),...rows].join("\n");},},
+
+  {id:"cortex", cat:"EDR", nm:"Cortex XDR", ext:"csv", mime:"text/csv", cap:20000,
+   ds:"IOC upload CSV for Cortex XDR. Expiry is epoch milliseconds. Up to 20,000 per file.",
+   fields:["desc","sev","exp","src"], forceExpand:true,
+   build:(d,f,v)=>{
+     const cols=["indicator","type","severity","expiration_date","comment","reputation","reliability"];
+     const rows=d.list.map(e=>[
+       e.ip, "IP",
+       f.sev ? SEV_CORTEX[v.sev] : "HIGH",
+       f.exp && v.expMs ? v.expMs : "",
+       f.desc ? v.descOf(e) : "",
+       "BAD", "B",
+     ].map(esc).join(","));
+     return [cols.join(","),...rows].join("\n");},},
+
+  {id:"edl", cat:"Firewall", nm:"Palo Alto EDL", ext:"txt", mime:"text/plain", cap:50000,
    ds:"Plain list for an External Dynamic List. Keeps CIDR notation intact.",
-   fields:[],
+   fields:[], comment:"#",
    build:(d)=>d.list.map(e=>e.cidr||e.ip).join("\n")},
 
-  {id:"pacsv", cat:"Firewall", nm:"Firewall rule CSV", ext:"csv", mime:"text/csv",
+  {id:"pacsv", cat:"Firewall", nm:"Firewall rule CSV", ext:"csv", mime:"text/csv", cap:10000,
    ds:"One row per rule with the columns you tick below. Suits Palo Alto, Cisco and most NGFW importers.",
    fields:["date","rule","action","proto","desc","sev","exp","src"],
    build:(d,f,v)=>{
      const cols=["address"]; if(f.rule)cols.push("rule_name"); if(f.action)cols.push("action");
      if(f.proto)cols.push("protocol"); if(f.date)cols.push("date_added"); if(f.exp)cols.push("expires");
      if(f.sev)cols.push("severity"); if(f.src)cols.push("source"); if(f.desc)cols.push("description");
-     const esc=s=>/[",\n]/.test(s)?'"'+String(s).replace(/"/g,'""')+'"':s;
      const rows=d.list.map((e,i)=>{
        const r=[e.cidr||e.ip];
        if(f.rule)r.push(v.prefix+"-"+String(i+1).padStart(3,"0"));
@@ -389,21 +612,83 @@ const TARGETS = [
        return r.map(esc).join(",");});
      return [cols.join(","),...rows].join("\n");},},
 
-  {id:"fortinet", cat:"Firewall", nm:"FortiGate CLI", ext:"txt", mime:"text/plain",
+  {id:"fortinet", cat:"Firewall", nm:"FortiGate CLI", ext:"txt", mime:"text/plain", cap:10000,
    ds:"config firewall address block, ready to paste into a FortiGate console.",
-   fields:["desc"],
+   fields:["desc"], comment:"#",
    build:(d,f,v)=>{
      const out=["config firewall address"];
      d.list.forEach((e,i)=>{
        const nm=v.prefix+"-"+String(i+1).padStart(3,"0");
        const [b,bits]=(e.cidr||e.ip+"/32").split("/");
-       out.push(`    edit "${nm}"`,`        set subnet ${b} ${toIp((~0<<(32-+bits))>>>0)}`);
-       if(f.desc) out.push(`        set comment "${v.descOf(e).replace(/"/g,"'")}"`);
+       out.push('    edit "'+nm+'"','        set subnet '+b+' '+maskOf(+bits));
+       if(f.desc) out.push('        set comment "'+v.descOf(e).replace(/"/g,"'")+'"');
        out.push("    next");});
      out.push("end");
      return out.join("\n");},},
 
-  {id:"json", cat:"Generic", nm:"Generic JSON", ext:"json", mime:"application/json",
+  {id:"fortifeed", cat:"Firewall", nm:"FortiGate threat feed", ext:"txt", mime:"text/plain", cap:131072,
+   ds:"External block list for Security Fabric \u2192 External Connectors. Subnets kept as CIDR; 131,072 entries max.",
+   fields:[], comment:"#",
+   build:(d)=>d.list.map(e=>e.cidr||e.ip).join("\n")},
+
+  {id:"checkpoint", cat:"Firewall", nm:"Check Point IoC feed", ext:"csv", mime:"text/csv", cap:50000,
+   ds:"Check Point format CSV for ioc_feeds. CIDR ranges become IP Range rows as first-last.",
+   fields:["desc","sev"], comment:"#",
+   build:(d,f,v)=>{
+     const cols=["UNIQ-NAME","VALUE","TYPE","CONFIDENCE","SEVERITY","PRODUCT","COMMENT"];
+     const conf={informational:"low",low:"low",medium:"medium",high:"high",critical:"high"};
+     const rows=d.list.map((e,i)=>{
+       let value=e.ip, type="IP";
+       if(e.cidr){ const [b,bits]=e.cidr.split("/"); const base=netOf(b,+bits);
+         value=toIp(base)+"-"+toIp(base+sizeOf(+bits)-1); type="IP Range"; }
+       return [v.prefix+"-"+String(i+1).padStart(4,"0"), value, type,
+               f.sev?conf[v.sev]:"high", f.sev?conf[v.sev]:"high",
+               "AV,AB", f.desc?v.descOf(e):""].map(esc).join(",");});
+     return [cols.join(","),...rows].join("\n");},},
+
+  {id:"splunk", cat:"SIEM", nm:"Splunk ES lookup", ext:"csv", mime:"text/csv", cap:50000,
+   ds:"CSV lookup for the ip_intel collection. Match the headers to your own collections.conf if they differ.",
+   fields:["desc","src"], comment:null,
+   build:(d,f,v)=>{
+     const cols=["ip","description","threat_key"];
+     const rows=d.list.map(e=>[e.cidr||e.ip, f.desc?v.descOf(e):"", v.source].map(esc).join(","));
+     return [cols.join(","),...rows].join("\n");},},
+
+  {id:"stix", cat:"Intel", nm:"STIX 2.1 bundle", ext:"json", mime:"application/json", cap:50000,
+   ds:"A STIX 2.1 bundle of indicator objects, for a TIP or to hand to a sharing partner.",
+   fields:["desc","sev","exp","src"],
+   build:(d,f,v)=>JSON.stringify({
+     type:"bundle", id:"bundle--"+uuid(),
+     objects:d.list.map(e=>{
+       const val=e.cidr||e.ip;
+       const o={type:"indicator", spec_version:"2.1", id:"indicator--"+uuid(),
+         created:v.todayIso, modified:v.todayIso,
+         name:(f.rule?v.prefix+" ":"")+val,
+         pattern:"[ipv4-addr:value = '"+val+"']", pattern_type:"stix",
+         valid_from:v.todayIso, indicator_types:["malicious-activity"]};
+       if(f.desc)o.description=v.descOf(e);
+       if(f.exp&&v.expIso)o.valid_until=v.expIso;
+       if(f.sev)o.labels=[v.sev];
+       if(f.src)o.external_references=[{source_name:v.source}];
+       return o;})},null,1)},
+
+  {id:"taxii", cat:"Intel", nm:"TAXII 2.1 envelope", ext:"json", mime:"application/taxii+json", cap:50000,
+   ds:"A TAXII 2.1 envelope wrapping the same objects, to POST to a collection yourself. This page cannot reach a TAXII server.",
+   fields:["desc","sev","exp","src"],
+   build:(d,f,v)=>JSON.stringify({
+     more:false,
+     objects:d.list.map(e=>{
+       const val=e.cidr||e.ip;
+       const o={type:"indicator", spec_version:"2.1", id:"indicator--"+uuid(),
+         created:v.todayIso, modified:v.todayIso, name:val,
+         pattern:"[ipv4-addr:value = '"+val+"']", pattern_type:"stix",
+         valid_from:v.todayIso, indicator_types:["malicious-activity"]};
+       if(f.desc)o.description=v.descOf(e);
+       if(f.exp&&v.expIso)o.valid_until=v.expIso;
+       if(f.sev)o.labels=[v.sev];
+       return o;})},null,1)},
+
+  {id:"json", cat:"Generic", nm:"Generic JSON", ext:"json", mime:"application/json", cap:50000,
    ds:"Structured records for a SIEM, TIP or your own automation.",
    fields:["date","rule","action","proto","desc","sev","exp","src"],
    build:(d,f,v)=>JSON.stringify({generated:v.todayIso,count:d.list.length,
@@ -414,26 +699,26 @@ const TARGETS = [
        if(f.date)o.date_added=v.today; if(f.exp)o.expires=v.expDate||null;
        if(f.sev)o.severity=v.sev; if(f.src)o.source=v.source;
        if(f.desc)o.description=v.descOf(e);
-       if(e.owner)o.registrant=e.owner.name;
+       if(e.owner){o.registrant=e.owner.name; o.asn=e.owner.asn;}
+       if(e.enrich)o.enrichment=e.enrich;
        return o;})},null,1)},
 
-  {id:"csv", cat:"Generic", nm:"Generic CSV", ext:"csv", mime:"text/csv",
-   ds:"Spreadsheet-friendly table with an ownership column for review.",
-   fields:["date","rule","action","proto","desc","sev","exp","src"],
+  {id:"csv", cat:"Generic", nm:"Generic CSV", ext:"csv", mime:"text/csv", cap:50000,
+   ds:"Spreadsheet-friendly table with registrant, ASN and any enrichment you loaded.",
+   fields:["date","rule","action","proto","desc","sev","exp","src"], comment:"#",
    build:(d,f,v)=>{
      const cols=["indicator","type"]; if(f.rule)cols.push("rule_name");
      if(f.action)cols.push("action"); if(f.proto)cols.push("protocol");
      if(f.date)cols.push("date_added"); if(f.exp)cols.push("expires");
      if(f.sev)cols.push("severity"); if(f.src)cols.push("source");
-     cols.push("registrant"); if(f.desc)cols.push("description");
-     const esc=s=>/[",\n]/.test(s)?'"'+String(s).replace(/"/g,'""')+'"':s;
+     cols.push("registrant","asn","enrichment"); if(f.desc)cols.push("description");
      const rows=d.list.map((e,i)=>{
        const r=[e.cidr||e.ip, e.cidr?"ipv4_cidr":"ipv4"];
        if(f.rule)r.push(v.prefix+"-"+String(i+1).padStart(3,"0"));
        if(f.action)r.push(v.action); if(f.proto)r.push(v.proto);
        if(f.date)r.push(v.today); if(f.exp)r.push(v.expDate||"never");
        if(f.sev)r.push(v.sev); if(f.src)r.push(v.source);
-       r.push(e.owner?e.owner.name:"");
+       r.push(e.owner?e.owner.name:"", e.owner?e.owner.asn:"", e.enrich||"");
        if(f.desc)r.push(v.descOf(e));
        return r.map(esc).join(",");});
      return [cols.join(","),...rows].join("\n");},},
@@ -447,30 +732,32 @@ const $ = id => document.getElementById(id);
 const SAMPLE = `THREAT ADVISORY - Malicious hosting infrastructure
 Reference: SAMPLE-2026-114   Classification: TLP:AMBER
 
+All indicators below are synthetic, written for this example only.
+
 Indicators of compromise
 
 Network ranges:
-  37.60.240.0/20
-  86[.]48[.]0[.]0/22
-  109[.]205[.]176[.]0/22
-  161.97.160.0/20
-  169.58.0.0/17
+  62.171.128.0/18
+  173[.]212[.]200[.]0/22
+  88[.]99[.]0[.]0/18
+  159.65.128.0/20
+  45.76.0.0/18
 
 Individual hosts observed in callback traffic:
-  37.60.245.187
-  86.48.2.154
-  104.28.235.57
-  136.87.13.102
+  62.171.190.44
+  173.212.201.88
+  207[.]180[.]220[.]17
+  35.230.140.62
+  104.18.77.9
   73.162.44.18
   86.142.17.203
-  45.63.34.140
 
 Associated domains:
   update-service[.]top
   cdn-delivery[.]xyz
 
 File hashes (SHA256):
-  9f2a1c4e8b3d5f7a0c6e2b8d4f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f68
+  3b7c01f5d9e284a60cb18d4472f5e9013ca8be27d61f0a9548cc3e7b26d41f80
 
 Recommended action: block the listed ranges at the network perimeter.`;
 
@@ -510,6 +797,7 @@ function renderStats(){
            ["Flagged",report?report.flagged.length:0,"flag"],
            ["Domains",parsed?parsed.domains.length:0,""],
            ["Hashes",parsed?(parsed.sha256.length+parsed.sha1.length+parsed.md5.length):0,""],
+           ["Seen before",report?histCount():0,"seen"],
            ["If expanded",report?report.expanded.toLocaleString():0,""]];
   for(const [l,n,cls] of d){
     const c=el("div",{class:"stat"+(cls&&n?" "+cls:"")});
@@ -529,11 +817,18 @@ function buildList(){
     for(const c of report.cidrInfo) list.push({cidr:c.cidr,owner:c.owner});
   }
   for(const h of report.standalone){
-    if(dropFlag && h.owner && RISK[h.owner.kind][0]!=="g") continue;
+    if(dropFlag && h.owner && RISK[h.owner.kind][0]==="c") continue;
     list.push({ip:h.ip,owner:h.owner});
   }
   if(!dropRed && !expand)
     for(const r of report.inRange) list.push({ip:r.ip,owner:classify(r.ip),from:r.parent});
+
+  for(const e of list){ const hit=enrichMap.get(e.ip)||enrichMap.get(e.cidr); if(hit)e.enrich=hit; }
+  if($("oSort").checked)
+    list.sort((a,b)=>{
+      const ka=toInt((a.cidr||a.ip).split("/")[0]), kb=toInt((b.cidr||b.ip).split("/")[0]);
+      return ka-kb || (a.cidr?parseInt(a.cidr.split("/")[1]):32) - (b.cidr?parseInt(b.cidr.split("/")[1]):32);
+    });
   return {list};
 }
 function render(){
@@ -546,39 +841,50 @@ function render(){
   const v={prefix:$("vPrefix").value.trim()||"BLOCK", source:$("vSource").value.trim()||"advisory",
     action:$("vAction").value, proto:$("vProto").value, sev:$("vSev").value,
     today:now.toISOString().slice(0,10), todayIso:now.toISOString().replace(/\.\d+Z$/,"Z"),
-    expDate:exp?exp.toISOString().slice(0,10):null, expIso:exp?exp.toISOString().replace(/\.\d+Z$/,"Z"):null,
+    expDate:exp?exp.toISOString().slice(0,10):null,
+    expIso:exp?exp.toISOString().replace(/\.\d+Z$/,"Z"):null,
+    expMs:exp?exp.getTime():null,
     descOf:e=>[$("vSource").value.trim()||"advisory", e.from?("from "+e.from):null,
-               e.owner?e.owner.name:null].filter(Boolean).join(" | ")};
+               e.owner?e.owner.name+" "+e.owner.asn:null, e.enrich||null].filter(Boolean).join(" | ")};
 
-  lastText = d.list.length ? t.build(d,field,v) : "";
+  let text = d.list.length ? t.build(d,field,v) : "";
+  if(text && t.comment && $("oHeader").checked)
+    text = [t.comment+" "+v.source,
+            t.comment+" generated "+v.todayIso,
+            t.comment+" "+d.list.length.toLocaleString()+" entries",""].join("\n")+text;
+  lastText = text;
   lastName = ($("vPrefix").value.trim()||"blocklist").toLowerCase().replace(/[^a-z0-9._-]+/g,"-")+"."+t.ext;
   $("outPre").textContent = lastText || "Nothing to write. Every indicator was excluded by the handling options.";
   $("outMeta").textContent = d.list.length.toLocaleString()+" entries \u00b7 "+
     (new Blob([lastText]).size/1024).toFixed(1)+" KB \u00b7 "+lastName;
 
-  /* chips */
   const ch=$("chips"); ch.textContent="";
   const kinds={};
   for(const e of d.list) if(e.owner) kinds[e.owner.name]=(kinds[e.owner.name]||0)+1;
   for(const [n,c] of Object.entries(kinds).sort((a,b)=>b[1]-a[1]).slice(0,7)){
-    const kind=OWNERS.find(o=>o[0]===n)[1];
-    ch.append(el("span",{class:"chip "+RISK[kind][0]},n+" \u00d7"+c.toLocaleString()));
+    const row=OWNERS.find(o=>o[0]===n);
+    ch.append(el("span",{class:"chip "+RISK[row[1]][0]},n+" "+row[2]+" \u00d7"+c.toLocaleString()));
   }
 
-  /* notes */
   const nb=$("notes"); nb.textContent="";
-  if(d.list.length>10000){
+  if(parsed.note){
+    const n=el("div",{class:"note",style:"border-color:var(--accent);background:var(--accent-soft);color:var(--accent)"});
+    n.append(el("strong",null,"Structured input read. "), document.createTextNode(parsed.note));
+    nb.append(n);
+  }
+  if(d.list.length>t.cap){
     const n=el("div",{class:"note crit"});
-    n.append(el("strong",null,"Large upload. "),
-      document.createTextNode(d.list.length.toLocaleString()+" entries. Most consoles ingest around 1,000 per minute and reject very large files, so split this before uploading. Where the platform accepts CIDR, send the ranges instead."));
+    n.append(el("strong",null,"Over the import limit. "),
+      document.createTextNode(d.list.length.toLocaleString()+" entries against a limit of "+
+        t.cap.toLocaleString()+" for "+t.nm+". Split the file before uploading, or where the platform takes CIDR, send ranges instead."));
     nb.append(n);
   }
   if($("oFlagged").checked && report.flagged.length){
     const n=el("div",{class:"note"});
     n.append(el("strong",null,report.flagged.length+" addresses excluded. "),
-      document.createTextNode("These sit on shared cloud, CDN or ISP infrastructure rather than attacker-controlled hosting. Review them in the Inspector before blocking."));
+      document.createTextNode("These are reverse proxies or consumer broadband pools, where a block hits unrelated services or your own remote users. Cloud hosts are kept, since a single cloud address is safe to block. Review in the Inspector."));
     const ul=el("ul");
-    for(const f of report.flagged.slice(0,8)) ul.append(el("li",null,f.ip+"  \u2014  "+f.owner.name));
+    for(const f of report.flagged.slice(0,8)) ul.append(el("li",null,f.ip+"  \u2014  "+f.owner.name+" "+f.owner.asn));
     n.append(ul); nb.append(n);
   }
   if(report.inRange.length && $("oDropRedundant").checked){
@@ -592,19 +898,30 @@ function render(){
 function renderInspector(d){
   const tb=$("inspTable"); tb.textContent="";
   const head=el("tr");
-  for(const h of ["Indicator","Size","Registrant","Assessment"]) head.append(el("th",null,h));
+  for(const h of ["Indicator","Size","Registrant","ASN","History","Assessment"]) head.append(el("th",null,h));
   const thead=el("thead"); thead.append(head); tb.append(thead);
   const body=el("tbody");
   const rows=[...report.cidrInfo.map(c=>({v:c.cidr,n:c.count,o:c.owner})),
-              ...report.standalone.map(h=>({v:h.ip,n:1,o:h.owner}))];
+              ...report.standalone.map(h=>({v:h.ip,n:1,o:h.owner}))]
+             .sort((a,b)=>toInt(a.v.split("/")[0])-toInt(b.v.split("/")[0]));
   for(const r of rows){
     const tr=el("tr");
     tr.append(el("td",null,r.v), el("td",null,r.n.toLocaleString()));
-    tr.append(el("td",null,r.o?r.o.name:"\u2014"));
+    tr.append(el("td",null,r.o?r.o.name:"\u2014"), el("td",null,r.o?r.o.asn:"\u2014"));
+    const seen=histSeen(r.v), hc=el("td");
+    if(seen){
+      hc.append(el("span",{class:"sev w"}),
+                el("span",{class:"owner",style:"color:var(--accent)"},
+                  seen.last+(seen.times>1?" \u00d7"+seen.times:"")));
+      hc.append(el("br"), el("span",{class:"owner"},seen.actions.join(", ")));
+    } else hc.append(el("span",{class:"owner"},"new"));
+    tr.append(hc);
     const td=el("td");
     if(r.o){const [sev,msg]=RISK[r.o.kind];
       td.append(el("span",{class:"sev "+sev}), el("span",{class:"owner"},msg));}
     else td.append(el("span",{class:"owner"},"Not in the built-in reference. Confirm with RDAP."));
+    const extra=enrichMap.get(r.v);
+    if(extra){ td.append(el("br")); td.append(el("span",{class:"owner",style:"color:var(--accent)"},extra)); }
     tr.append(td); body.append(tr);
   }
   tb.append(body);
@@ -624,10 +941,141 @@ $("btnSample").addEventListener("click",()=>{$("src").value=SAMPLE;doParse();});
 $("btnClear").addEventListener("click",()=>{$("src").value="";parsed=report=null;
   $("parseNote").textContent="";$("chips").textContent="";$("notes").textContent="";
   $("inspTable").textContent="";render();});
-$("fileIn").addEventListener("change",e=>{const f=e.target.files[0];if(!f)return;
-  const r=new FileReader();r.onload=()=>{$("src").value=r.result;doParse();};r.readAsText(f);});
-for(const id of ["vPrefix","vSource","vAction","vProto","vSev","vExp","oExpand","oDropRedundant","oFlagged"])
+/* ---------- document readers --------------------------------------------
+   PDF, Excel and Word are parsed in the browser with libraries bundled under
+   vendor/. Nothing is uploaded, and the page still makes no network request.
+   Each library is fetched only when a file of that type is opened.          */
+const libCache={};
+function loadScript(src){
+  if(libCache[src]) return libCache[src];
+  return libCache[src]=new Promise((res,rej)=>{
+    const sc=document.createElement("script");
+    sc.src=src; sc.onload=()=>res(); sc.onerror=()=>rej(new Error("missing "+src));
+    document.head.append(sc);
+  });
+}
+const buf = f => new Promise((res,rej)=>{
+  const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(r.error);
+  r.readAsArrayBuffer(f);});
+
+async function readSpreadsheet(f){
+  await loadScript("./vendor/xlsx.min.js");
+  const wb = XLSX.read(new Uint8Array(await buf(f)), {type:"array"});
+  return wb.SheetNames.map(n =>
+    "# sheet: "+n+"\n"+XLSX.utils.sheet_to_csv(wb.Sheets[n])).join("\n\n");
+}
+async function readWord(f){
+  await loadScript("./vendor/mammoth.min.js");
+  const r = await mammoth.extractRawText({arrayBuffer:await buf(f)});
+  return r.value || "";
+}
+async function readPdf(f){
+  /* v3 legacy UMD: a classic script with a classic worker. v4 is ESM-only and
+     spawns a module worker, which a strict CSP refuses.                      */
+  await loadScript("./vendor/pdf.min.js");
+  const pdfjs = window.pdfjsLib;
+  if(!pdfjs) throw new Error("reader-missing");
+  if(!pdfjs.GlobalWorkerOptions.workerSrc){
+    let src = "./vendor/pdf.worker.min.js";
+    /* If a worker cannot be started from a path, build one from a blob of the
+       same file. Same-origin fetch is permitted; blob workers are too.        */
+    try{ new Worker(src).terminate(); }
+    catch{
+      try{
+        const txt = await (await fetch(src)).text();
+        src = URL.createObjectURL(new Blob([txt],{type:"text/javascript"}));
+      }catch{ /* leave the path and let pdf.js fall back to its own main-thread path */ }
+    }
+    pdfjs.GlobalWorkerOptions.workerSrc = src;
+  }
+  const doc = await pdfjs.getDocument({data:new Uint8Array(await buf(f))}).promise;
+  let out="";
+  for(let p=1;p<=doc.numPages;p++){
+    const tc = await (await doc.getPage(p)).getTextContent();
+    for(const it of tc.items){ out += it.str; if(it.hasEOL) out += "\n"; }
+    out += "\n";
+  }
+  return out;
+}
+$("fileIn").addEventListener("change",async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const ext=(f.name.match(/\.([a-z0-9]+)$/i)||[,""])[1].toLowerCase();
+  const note=$("parseNote");
+  note.textContent="Reading "+f.name+"\u2026";
+  try{
+    let text;
+    if(ext==="pdf") text=await readPdf(f);
+    else if(ext==="xlsx"||ext==="xls") text=await readSpreadsheet(f);
+    else if(ext==="docx") text=await readWord(f);
+    else text=await f.text();
+
+    if(!text.trim()){
+      note.textContent = ext==="pdf"
+        ? "No text layer in that PDF. It is probably a scan \u2014 run OCR on it first, or paste the indicators."
+        : "That file produced no text.";
+      return;
+    }
+    $("src").value=text;
+    doParse();
+    note.textContent += "  Read from "+f.name+".";
+  }catch(err){
+    const m=String(err && err.message || err);
+    note.textContent =
+      /reader-missing|^missing /.test(m)
+        ? "The reader for ."+ext+" files is not there. Keep the vendor/ folder beside index.html, or paste the text instead."
+      : /worker|Worker/.test(m)
+        ? "The PDF reader could not start its worker here. Paste the text instead, or open the file in a browser tab served over http."
+        : "Could not read "+f.name+": "+m;
+  }finally{ e.target.value=""; }
+});
+$("enrichIn").addEventListener("change",e=>{const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();r.onload=()=>loadEnrichment(String(r.result),f.name);r.readAsText(f);});
+for(const id of ["vPrefix","vSource","vAction","vProto","vSev","vExp",
+                 "oExpand","oDropRedundant","oFlagged","oSort","oHeader"])
   $(id).addEventListener("input",()=>{if(parsed)render();});
+$("btnRecord").addEventListener("click",histRecord);
+$("histFind").addEventListener("input",renderHistory);
+$("btnHistExport").addEventListener("click",async()=>{
+  const txt=JSON.stringify({exported:new Date().toISOString(),indicators:history_},null,1);
+  try{ await navigator.clipboard.writeText(txt);
+    $("btnHistExport").textContent="Copied";}
+  catch{ $("btnHistExport").textContent="Could not copy";}
+  setTimeout(()=>$("btnHistExport").textContent="Export",1600);
+});
+$("histIn").addEventListener("change",e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const o=JSON.parse(String(r.result));
+      const inc=o.indicators||o;
+      let merged=0;
+      for(const [v,rec] of Object.entries(inc)){
+        const cur=history_[v];
+        if(!cur){ history_[v]=rec; merged++; continue; }
+        cur.first = cur.first<rec.first ? cur.first : rec.first;
+        cur.last  = cur.last >rec.last  ? cur.last  : rec.last;
+        cur.times = (cur.times||0)+(rec.times||0);
+        for(const k of ["actions","targets","sources"])
+          for(const val of rec[k]||[]) if(!cur[k].includes(val)) cur[k].push(val);
+        merged++;
+      }
+      histSave(history_); renderHistory(); render();
+      $("histNote").textContent="Merged "+merged.toLocaleString()+" indicators from "+f.name+".";
+    }catch(err){ $("histNote").textContent="Could not read "+f.name+": not a history export."; }
+  };
+  r.readAsText(f); e.target.value="";
+});
+$("btnHistClear").addEventListener("click",()=>{
+  const b=$("btnHistClear");
+  if(b.dataset.armed){
+    history_={}; histSave(history_); renderHistory(); render();
+    delete b.dataset.armed; b.textContent="Clear";
+  } else {
+    b.dataset.armed="1"; b.textContent="Confirm clear";
+    setTimeout(()=>{ if(b.dataset.armed){delete b.dataset.armed; b.textContent="Clear";} },4000);
+  }
+});
 $("btnCopy").addEventListener("click",async()=>{
   if(!lastText)return;
   try{await navigator.clipboard.writeText(lastText);
@@ -636,7 +1084,10 @@ $("btnCopy").addEventListener("click",async()=>{
 for(const b of document.querySelectorAll(".tab"))
   b.addEventListener("click",()=>{
     for(const o of document.querySelectorAll(".tab"))o.classList.toggle("on",o===b);
-    $("viewOut").hidden=b.dataset.view!=="out"; $("viewInsp").hidden=b.dataset.view!=="insp";});
+    $("viewOut").hidden=b.dataset.view!=="out";
+    $("viewInsp").hidden=b.dataset.view!=="insp";
+    $("viewHist").hidden=b.dataset.view!=="hist";
+    if(b.dataset.view==="hist") renderHistory();});
 
 /* Saving a file.
    On claude.ai the sandbox blocks <a download>, so the host downloads capability is used.
@@ -672,7 +1123,7 @@ for(const b of document.querySelectorAll(".tab"))
 })();
 
 /* first paint: the target cards and field checkboxes are built here, not in render() */
-renderTargets(); renderFields();
+renderTargets(); renderFields(); renderHistory();
 $("src").value=SAMPLE; doParse();
 </script>
 </body>

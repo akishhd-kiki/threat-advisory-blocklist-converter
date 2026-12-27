@@ -1,0 +1,12 @@
+Vendored browser builds. Bundled rather than loaded from a CDN so the tool
+makes no network request of any kind and runs offline from file://.
+
+xlsx.min.js        SheetJS xlsx 0.18.5        dist/xlsx.core.min.js        Apache-2.0
+mammoth.min.js     mammoth 1.8.0              mammoth.browser.min.js       BSD-2-Clause
+pdf.min.js         pdfjs-dist 3.11.174        legacy/build/pdf.min.js      Apache-2.0
+pdf.worker.min.js  pdfjs-dist 3.11.174        legacy/build/pdf.worker.min.js  Apache-2.0
+
+pdf.js is the v3 legacy UMD build on purpose: v4 is ESM-only and spawns a module
+worker, which a strict content-security policy refuses. v3 loads as a classic
+script with a classic worker and works in a sandboxed page, on a static host and
+from file:// alike.
