@@ -3,6 +3,12 @@
 All notable changes to this project are recorded here.
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-27
+
+### Fixed
+- Target cards and field checkboxes were never drawn on load, so neither could be
+  selected until a target changed. Both renderers now run at first paint.
+
 ## [1.0.0] - 2026-12-27
 
 First release.
