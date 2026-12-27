@@ -671,6 +671,8 @@ for(const b of document.querySelectorAll(".tab"))
   $("themeBox").append(b);
 })();
 
+/* first paint: the target cards and field checkboxes are built here, not in render() */
+renderTargets(); renderFields();
 $("src").value=SAMPLE; doParse();
 </script>
 </body>
