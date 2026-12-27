@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advisory to blocklist</title>
+<meta name="claude:search" content="A security tool that extracts indicators of compromise from a pasted threat advisory and converts them into blocklist files for EDR and firewall platforms. Paste advisory text, pick a target such as CrowdStrike Falcon, Palo Alto EDL or Fortinet, tick which fields to include, then copy or download the result. Shows deduplication, CIDR containment and cloud or ISP ownership warnings before you block.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Workbench layout: advisory input and options on the left, generated artefact on the right; stacks below 920px */
+:root{
+  --paper:#f3f5f7; --surface:#ffffff; --raised:#e9ecf0; --line:#d2d7de;
+  --ink:#161a1f; --ink-soft:#586070; --ink-faint:#848d9b;
+  --accent:#1d5fa8; --accent-soft:#e2ecf8;
+  --crit:#b0251d; --warn:#8a5600; --ok:#1d6a44;
+  --crit-bg:#fbe9e8; --warn-bg:#fbf2e1; --ok-bg:#e7f3ec;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#0f1216; --surface:#161a20; --raised:#1e232b; --line:#2d343e;
+  --ink:#e3e7ee; --ink-soft:#99a3b1; --ink-faint:#6a7484;
+  --accent:#6aa9e4; --accent-soft:#16273a;
+  --crit:#f0867e; --warn:#dfa849; --ok:#6bbf89;
+  --crit-bg:#291715; --warn-bg:#292011; --ok-bg:#122318;
+  color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --paper:#0f1216; --surface:#161a20; --raised:#1e232b; --line:#2d343e;
+  --ink:#e3e7ee; --ink-soft:#99a3b1; --ink-faint:#6a7484;
+  --accent:#6aa9e4; --accent-soft:#16273a;
+  --crit:#f0867e; --warn:#dfa849; --ok:#6bbf89;
+  --crit-bg:#291715; --warn-bg:#292011; --ok-bg:#122318;
+  color-scheme:dark;
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+h1,h2,h3{text-wrap:balance;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:1400px;margin:0 auto;padding:20px 18px 48px;display:flex;flex-direction:column;gap:18px}
+.masthead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;
+  border-bottom:2px solid var(--ink);padding-bottom:12px}
+.masthead h1{font-size:25px;font-weight:700;letter-spacing:-.02em}
+.masthead p{margin:3px 0 0;color:var(--ink-soft);font-size:13.5px;max-width:62ch}
+.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600}
+</style>
+<div class="wrap">
+<header class="masthead">
+  <div>
+    <div class="kicker">IOC pipeline</div>
+    <h1>Advisory to blocklist</h1>
+    <p>Paste a threat advisory. Extract the indicators, check them for overlap and ownership, and generate the exact file your EDR or firewall will accept.</p>
+  </div>
+  <div id="themeBox"></div>
+</header>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:1px;background:var(--line);
+  border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.stat{background:var(--surface);padding:11px 13px}
+.stat .n{font-family:var(--mono);font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.stat .l{font-size:11.5px;color:var(--ink-soft);margin-top:1px}
+.stat.flag .n{color:var(--warn)}
+.stat.dup .n{color:var(--ink-faint)}
+</style>
+<section class="stats" id="stats" aria-label="Extraction summary"></section>
+
+<style>
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:920px){.cols{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.panel>header{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:9px 13px;border-bottom:1px solid var(--line);background:var(--raised)}
+.panel>header h2{font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-soft)}
+.panel .body{padding:13px}
+textarea#src{width:100%;min-height:290px;resize:vertical;border:1px solid var(--line);border-radius:6px;
+  padding:11px;font-family:var(--mono);font-size:12.5px;line-height:1.65;background:var(--paper);color:var(--ink)}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;
+  padding:6px 12px;font-size:13px;font-weight:500;cursor:pointer}
+.btn:hover{background:var(--raised)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.sm{padding:4px 9px;font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.mt{margin-top:11px}
+</style>
+<div class="cols">
+
+<div style="display:flex;flex-direction:column;gap:18px">
+<section class="panel">
+  <header>
+    <h2>1 &middot; Advisory source</h2>
+    <div class="row">
+      <button class="btn sm" id="btnSample">Load sample</button>
+      <button class="btn sm" id="btnClear">Clear</button>
+    </div>
+  </header>
+  <div class="body">
+    <label for="src" style="display:block;font-size:12.5px;color:var(--ink-soft);margin-bottom:6px">
+      Paste the advisory text. Defanged indicators such as <code style="font-family:var(--mono)">1[.]2[.]3[.]4</code> and <code style="font-family:var(--mono)">hxxp://</code> are read correctly.
+    </label>
+    <textarea id="src" spellcheck="false" placeholder="Paste advisory text, IOC tables, or a plain list of indicators..."></textarea>
+    <div class="row mt">
+      <button class="btn primary" id="btnParse">Extract indicators</button>
+      <label class="btn sm" style="cursor:pointer">Open file<input type="file" id="fileIn" accept=".txt,.csv,.json,.md,.log" hidden></label>
+      <span id="parseNote" style="font-size:12.5px;color:var(--ink-faint)"></span>
+    </div>
+  </div>
+</section>
+
+<style>
+.tgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:8px}
+.tgt{border:1px solid var(--line);border-radius:7px;padding:9px 11px;cursor:pointer;background:var(--surface);display:block}
+.tgt:hover{border-color:var(--accent)}
+.tgt input{position:absolute;opacity:0;pointer-events:none}
+.tgt.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.tgt .nm{font-weight:600;font-size:13.5px}
+.tgt .cat{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-faint);margin-bottom:2px}
+.tgt .ds{font-size:11.5px;color:var(--ink-soft);margin-top:3px;line-height:1.4}
+.fieldgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(152px,1fr));gap:4px 14px}
+.fld{display:flex;align-items:flex-start;gap:7px;padding:4px 0;font-size:13px;cursor:pointer}
+.fld input{margin:3px 0 0;accent-color:var(--accent);flex:none}
+.fld.off{opacity:.42;cursor:not-allowed}
+.sub{font-size:12px;color:var(--ink-soft);margin:0 0 9px}
+fieldset{border:0;padding:0;margin:0 0 14px}
+fieldset legend{font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);padding:0;margin-bottom:7px}
+.inp{border:1px solid var(--line);border-radius:5px;padding:5px 8px;background:var(--paper);font-family:var(--mono);font-size:12.5px;width:100%}
+.twocol{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+</style>
+<section class="panel">
+  <header><h2>2 &middot; Target platform</h2></header>
+  <div class="body">
+    <div class="tgrid" id="targets"></div>
+
+    <fieldset class="mt" style="margin-top:16px">
+      <legend>Include these fields</legend>
+      <p class="sub" id="fieldNote">Fields the target file supports. Greyed options do not apply to the selected format.</p>
+      <div class="fieldgrid" id="fields"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Values</legend>
+      <div class="twocol">
+        <label style="font-size:12px;color:var(--ink-soft)">Rule name prefix
+          <input class="inp" id="vPrefix" value="BLOCK" spellcheck="false"></label>
+        <label style="font-size:12px;color:var(--ink-soft)">Source label
+          <input class="inp" id="vSource" value="Threat-Advisory" spellcheck="false"></label>
+        <label style="font-size:12px;color:var(--ink-soft)">Action
+          <select class="inp" id="vAction"><option>block</option><option>deny</option><option>detect</option><option>alert</option></select></label>
+        <label style="font-size:12px;color:var(--ink-soft)">IP protocol
+          <select class="inp" id="vProto"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select></label>
+        <label style="font-size:12px;color:var(--ink-soft)">Severity
+          <select class="inp" id="vSev"><option>high</option><option>critical</option><option>medium</option><option>low</option><option>informational</option></select></label>
+        <label style="font-size:12px;color:var(--ink-soft)">Expires in (days, 0 = never)
+          <input class="inp" id="vExp" type="number" min="0" max="3650" value="90"></label>
+      </div>
+    </fieldset>
+
+    <fieldset style="margin-bottom:0">
+      <legend>Handling</legend>
+      <label class="fld"><input type="checkbox" id="oExpand"><span>Expand CIDR ranges into individual addresses <em style="color:var(--ink-faint);font-style:normal">(Falcon needs this)</em></span></label>
+      <label class="fld"><input type="checkbox" id="oDropRedundant" checked><span>Drop host addresses already inside a listed range</span></label>
+      <label class="fld"><input type="checkbox" id="oFlagged" checked><span>Exclude flagged cloud, CDN and ISP addresses</span></label>
+    </fieldset>
+  </div>
+</section>
+</div>
+
+<style>
+#outPre{margin:0;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:6px;
+  font-family:var(--mono);font-size:12px;line-height:1.6;max-height:430px;overflow:auto;white-space:pre;tab-size:2}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:11px}
+.chip{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--ink-soft)}
+.chip.c{background:var(--crit-bg);border-color:transparent;color:var(--crit)}
+.chip.w{background:var(--warn-bg);border-color:transparent;color:var(--warn)}
+.chip.g{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
+.note{border-left:3px solid var(--warn);background:var(--warn-bg);color:var(--warn);
+  padding:8px 11px;border-radius:0 5px 5px 0;font-size:12.5px;margin-bottom:11px}
+.note.crit{border-color:var(--crit);background:var(--crit-bg);color:var(--crit)}
+.note strong{font-weight:600}
+.note ul{margin:5px 0 0;padding-left:17px}
+.note li{font-family:var(--mono);font-size:11.5px}
+table.insp{width:100%;border-collapse:collapse;font-size:12.5px}
+table.insp th{text-align:left;font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-faint);
+  padding:5px 8px;border-bottom:1px solid var(--line);font-weight:600}
+table.insp td{padding:5px 8px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:11.5px;vertical-align:top}
+table.insp tr:last-child td{border-bottom:0}
+.owner{font-family:var(--sans);font-size:11.5px;color:var(--ink-soft)}
+.sev{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.sev.c{background:var(--crit)} .sev.w{background:var(--warn)} .sev.g{background:var(--ok)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:-13px -13px 13px;padding:0 13px;background:var(--surface)}
+.tab{border:0;background:none;padding:9px 11px;font-size:12.5px;color:var(--ink-soft);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+</style>
+<section class="panel" id="outPanel">
+  <header>
+    <h2>3 &middot; Generated file</h2>
+    <div class="row">
+      <span id="outMeta" style="font-family:var(--mono);font-size:11px;color:var(--ink-faint)"></span>
+      <button class="btn sm" id="btnCopy">Copy</button>
+      <button class="btn sm" id="btnDl" hidden>Download</button>
+    </div>
+  </header>
+  <div class="body">
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-view="out" role="tab">Output</button>
+      <button class="tab" data-view="insp" role="tab">Inspector</button>
+    </div>
+    <div id="viewOut">
+      <div class="chips" id="chips"></div>
+      <div id="notes"></div>
+      <pre id="outPre">Paste an advisory and select Extract indicators.</pre>
+    </div>
+    <div id="viewInsp" hidden>
+      <div style="overflow-x:auto"><table class="insp" id="inspTable"></table></div>
+    </div>
+  </div>
+</section>
+
+</div>
+</div>
+
+<script>
+"use strict";
+
+/* ---------- reference data ---------------------------------------------- */
+/* Indicative ownership ranges, used only to warn before blocking. Not exhaustive,
+   and not a substitute for a live RDAP lookup. */
+const OWNERS = [
+  ["Google",     "cloud", ["8.8.4.0/24","8.8.8.0/24","8.34.208.0/20","8.35.192.0/20","8.228.0.0/14","8.232.0.0/14","8.236.0.0/15",
+                           "34.0.0.0/9","34.128.0.0/10","35.184.0.0/13","35.192.0.0/11","35.224.0.0/12",
+                           "35.240.0.0/13","104.196.0.0/14","136.64.0.0/11","136.112.0.0/12","142.250.0.0/15",
+                           "172.217.0.0/16","216.58.192.0/19"]],
+  ["Amazon AWS", "cloud", ["3.0.0.0/8","13.32.0.0/15","15.177.0.0/16","18.32.0.0/11","35.71.0.0/16",
+                           "35.80.0.0/12","44.192.0.0/10","52.0.0.0/11","54.64.0.0/11","54.144.0.0/12",
+                           "54.160.0.0/11","54.224.0.0/12","99.77.0.0/18","107.20.0.0/14"]],
+  ["Microsoft Azure","cloud",["13.64.0.0/11","20.0.0.0/8","40.64.0.0/10","52.224.0.0/11","104.40.0.0/13","168.61.0.0/16"]],
+  ["Cloudflare", "cdn",   ["104.16.0.0/12","172.64.0.0/13","162.158.0.0/15","173.245.48.0/20",
+                           "188.114.96.0/20","190.93.240.0/20","197.234.240.0/22","198.41.128.0/17","131.0.72.0/22"]],
+  ["Akamai",     "cdn",   ["23.32.0.0/11","23.192.0.0/11","104.64.0.0/10","184.24.0.0/13"]],
+  ["Fastly",     "cdn",   ["151.101.0.0/16","199.232.0.0/16"]],
+  ["Comcast",    "isp",   ["73.0.0.0/8","98.192.0.0/10","67.160.0.0/11"]],
+  ["AT&T",       "isp",   ["99.0.0.0/10","76.192.0.0/10","107.192.0.0/10"]],
+  ["Verizon",    "isp",   ["71.160.0.0/11","96.224.0.0/11","173.48.0.0/12"]],
+  ["Charter Spectrum","isp",["66.68.0.0/14","97.76.0.0/14","174.96.0.0/12"]],
+  ["BT",         "isp",   ["81.128.0.0/10","86.128.0.0/10","109.144.0.0/12"]],
+  ["Virgin Media","isp",  ["62.252.0.0/16","81.96.0.0/13","82.0.0.0/12"]],
+  ["Sky Broadband","isp", ["2.216.0.0/13","90.192.0.0/11","176.24.0.0/13"]],
+  ["TalkTalk",   "isp",   ["77.96.0.0/12","62.24.0.0/17"]],
+  ["Contabo",    "vps",   ["37.60.240.0/20","62.171.128.0/17","86.48.0.0/22","109.205.176.0/22",
+                           "144.91.64.0/18","161.97.64.0/18","161.97.128.0/17","167.86.64.0/18",
+                           "169.58.0.0/17","173.212.192.0/18","207.180.192.0/18","13.140.128.0/18"]],
+  ["DigitalOcean","vps",  ["104.131.0.0/16","134.209.0.0/16","142.93.0.0/16","159.65.0.0/16","165.227.0.0/16","167.99.0.0/16"]],
+  ["Vultr",      "vps",   ["45.32.0.0/16","45.63.0.0/16","45.76.0.0/16","108.61.0.0/16","149.28.0.0/16"]],
+  ["Hetzner",    "vps",   ["5.9.0.0/16","78.46.0.0/15","88.99.0.0/16","116.202.0.0/16","142.132.0.0/17","167.233.0.0/16"]],
+];
+const RISK = {
+  cloud:["w","Shared cloud host. Block the single address only, never the range."],
+  cdn:  ["c","Reverse proxy shared by many sites. Blocking affects unrelated services."],
+  isp:  ["c","Consumer or business ISP pool. Your own remote staff may be assigned this address."],
+  vps:  ["g","Budget hosting. Range-level blocking is usually safe."],
+};
+
+/* ---------- ip helpers --------------------------------------------------- */
+const toInt = ip => ip.split(".").reduce((a,o)=>(a<<8>>>0)+(+o),0)>>>0;
+const toIp  = n  => [n>>>24,(n>>>16)&255,(n>>>8)&255,n&255].join(".");
+const netOf = (ip,bits) => bits===0 ? 0 : (toInt(ip) & (~0 << (32-bits)))>>>0;
+const sizeOf= bits => Math.pow(2,32-bits);
+const validIp = ip => ip.split(".").length===4 && ip.split(".").every(o=>o!==""&&+o>=0&&+o<=255&&String(+o)===o.replace(/^0+(?=\d)/,""));
+
+function classify(ip){
+  const n = toInt(ip);
+  for(const [name,kind,nets] of OWNERS)
+    for(const c of nets){
+      const [b,bits]=c.split("/");
+      if((n & (~0<<(32-+bits)))>>>0 === netOf(b,+bits)) return {name,kind};
+    }
+  return null;
+}
+
+/* ---------- extraction --------------------------------------------------- */
+function refang(t){
+  return t.replace(/\[\.\]|\(\.\)|\{\.\}|\s\.\s/g,".")
+          .replace(/\[:\]|\(:\)/g,":")
+          .replace(/h(?:xx|XX|tt)p(s?):\/\//gi,(m,s)=>"http"+(s||"")+"://")
+          .replace(/\[at\]|\(at\)/gi,"@");
+}
+function extract(raw){
+  const t = refang(raw);
+  const grab = (re,test) => {
+    const out=new Set();
+    for(const m of t.matchAll(re)) { const v=m[0]; if(!test||test(v)) out.add(v); }
+    return [...out];
+  };
+  const cidrsRaw = grab(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}\/(?:3[0-2]|[12]?\d)(?![\d.])/g,
+                        v=>validIp(v.split("/")[0]));
+  const cidrs=[], hosts=new Set();
+  for(const c of cidrsRaw){
+    const [b,bits]=c.split("/");
+    if(+bits===32) hosts.add(b); else cidrs.push({cidr:toIp(netOf(b,+bits))+"/"+bits, base:netOf(b,+bits), bits:+bits});
+  }
+  // remove CIDR text first so a range's network address is not also read as a host
+  const bare = t.replace(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}(?![\d.])/g," ");
+  for(const m of bare.matchAll(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g))
+    if(validIp(m[0])) hosts.add(m[0]);
+
+  return {
+    cidrs: cidrs.filter((c,i,a)=>a.findIndex(x=>x.cidr===c.cidr)===i),
+    hosts: [...hosts],
+    domains: grab(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|ru|cn|info|biz|top|xyz|online|site|club|shop|live|icu|cc|me|co|uk|de|nl|fr|in|ir|tk|ml|ga|cf|pw|su|ws|cyou|sbs|fun)\b/gi,
+                 v=>!/^\d+\./.test(v)),
+    urls: grab(/https?:\/\/[^\s<>"'\]),]+/gi),
+    sha256: grab(/\b[a-f0-9]{64}\b/gi),
+    sha1:   grab(/\b[a-f0-9]{40}\b/gi),
+    md5:    grab(/\b[a-f0-9]{32}\b/gi),
+  };
+}
+
+/* ---------- analysis ----------------------------------------------------- */
+function analyse(x){
+  const inRange = [], standalone = [], flagged = [];
+  for(const ip of x.hosts){
+    const n = toInt(ip);
+    const parent = x.cidrs.find(c => (n & (~0<<(32-c.bits)))>>>0 === c.base);
+    if(parent) inRange.push({ip,parent:parent.cidr});
+    else {
+      const o = classify(ip);
+      standalone.push({ip,owner:o});
+      if(o && RISK[o.kind][0]!=="g") flagged.push({ip,owner:o});
+    }
+  }
+  const cidrInfo = x.cidrs.map(c=>({...c, owner:classify(toIp(c.base)), count:sizeOf(c.bits)}));
+  return {inRange, standalone, flagged, cidrInfo,
+          expanded: cidrInfo.reduce((a,c)=>a+c.count,0)};
+}
+
+/* ---------- targets ------------------------------------------------------ */
+const FIELDS = [
+  ["date","Date added"], ["rule","Rule name"], ["action","Action"],
+  ["proto","IP protocol"], ["desc","Description"], ["sev","Severity"],
+  ["exp","Expiration"], ["src","Source"],
+];
+const TARGETS = [
+  {id:"falcon", cat:"EDR", nm:"CrowdStrike Falcon", ext:"txt", mime:"text/plain",
+   ds:"Bare addresses, one per line. Falcon rejects CIDR and ignores extra columns.",
+   fields:[], forceExpand:true,
+   build:(d)=>d.list.map(e=>e.ip).join("\n")},
+
+  {id:"falconapi", cat:"EDR", nm:"Falcon IOC API", ext:"json", mime:"application/json",
+   ds:"JSON body for POST /iocs/entities/indicators/v1. Detect only; Falcon has no prevent for IPs.",
+   fields:["desc","sev","exp","src"], forceExpand:true,
+   build:(d,f,v)=>JSON.stringify({indicators:d.list.map(e=>{
+      const o={type:"ipv4",value:e.ip,action:"detect",platforms:["windows","mac","linux"],host_groups:["all"]};
+      if(f.sev)o.severity=v.sev; if(f.desc)o.description=v.descOf(e);
+      if(f.src)o.source=v.source; if(f.exp&&v.expIso)o.expiration=v.expIso;
+      return o;})},null,1)},
+
+  {id:"edl", cat:"Firewall", nm:"Palo Alto EDL", ext:"txt", mime:"text/plain",
+   ds:"Plain list for an External Dynamic List. Keeps CIDR notation intact.",
+   fields:[],
+   build:(d)=>d.list.map(e=>e.cidr||e.ip).join("\n")},
+
+  {id:"pacsv", cat:"Firewall", nm:"Firewall rule CSV", ext:"csv", mime:"text/csv",
+   ds:"One row per rule with the columns you tick below. Suits Palo Alto, Cisco and most NGFW importers.",
+   fields:["date","rule","action","proto","desc","sev","exp","src"],
+   build:(d,f,v)=>{
+     const cols=["address"]; if(f.rule)cols.push("rule_name"); if(f.action)cols.push("action");
+     if(f.proto)cols.push("protocol"); if(f.date)cols.push("date_added"); if(f.exp)cols.push("expires");
+     if(f.sev)cols.push("severity"); if(f.src)cols.push("source"); if(f.desc)cols.push("description");
+     const esc=s=>/[",\n]/.test(s)?'"'+String(s).replace(/"/g,'""')+'"':s;
+     const rows=d.list.map((e,i)=>{
+       const r=[e.cidr||e.ip];
+       if(f.rule)r.push(v.prefix+"-"+String(i+1).padStart(3,"0"));
+       if(f.action)r.push(v.action); if(f.proto)r.push(v.proto);
+       if(f.date)r.push(v.today); if(f.exp)r.push(v.expDate||"never");
+       if(f.sev)r.push(v.sev); if(f.src)r.push(v.source);
+       if(f.desc)r.push(v.descOf(e));
+       return r.map(esc).join(",");});
+     return [cols.join(","),...rows].join("\n");},},
+
+  {id:"fortinet", cat:"Firewall", nm:"FortiGate CLI", ext:"txt", mime:"text/plain",
+   ds:"config firewall address block, ready to paste into a FortiGate console.",
+   fields:["desc"],
+   build:(d,f,v)=>{
+     const out=["config firewall address"];
+     d.list.forEach((e,i)=>{
+       const nm=v.prefix+"-"+String(i+1).padStart(3,"0");
+       const [b,bits]=(e.cidr||e.ip+"/32").split("/");
+       out.push(`    edit "${nm}"`,`        set subnet ${b} ${toIp((~0<<(32-+bits))>>>0)}`);
+       if(f.desc) out.push(`        set comment "${v.descOf(e).replace(/"/g,"'")}"`);
+       out.push("    next");});
+     out.push("end");
+     return out.join("\n");},},
+
+  {id:"json", cat:"Generic", nm:"Generic JSON", ext:"json", mime:"application/json",
+   ds:"Structured records for a SIEM, TIP or your own automation.",
+   fields:["date","rule","action","proto","desc","sev","exp","src"],
+   build:(d,f,v)=>JSON.stringify({generated:v.todayIso,count:d.list.length,
+     indicators:d.list.map((e,i)=>{
+       const o={value:e.cidr||e.ip,type:e.cidr?"ipv4_cidr":"ipv4"};
+       if(f.rule)o.rule_name=v.prefix+"-"+String(i+1).padStart(3,"0");
+       if(f.action)o.action=v.action; if(f.proto)o.protocol=v.proto;
+       if(f.date)o.date_added=v.today; if(f.exp)o.expires=v.expDate||null;
+       if(f.sev)o.severity=v.sev; if(f.src)o.source=v.source;
+       if(f.desc)o.description=v.descOf(e);
+       if(e.owner)o.registrant=e.owner.name;
+       return o;})},null,1)},
+
+  {id:"csv", cat:"Generic", nm:"Generic CSV", ext:"csv", mime:"text/csv",
+   ds:"Spreadsheet-friendly table with an ownership column for review.",
+   fields:["date","rule","action","proto","desc","sev","exp","src"],
+   build:(d,f,v)=>{
+     const cols=["indicator","type"]; if(f.rule)cols.push("rule_name");
+     if(f.action)cols.push("action"); if(f.proto)cols.push("protocol");
+     if(f.date)cols.push("date_added"); if(f.exp)cols.push("expires");
+     if(f.sev)cols.push("severity"); if(f.src)cols.push("source");
+     cols.push("registrant"); if(f.desc)cols.push("description");
+     const esc=s=>/[",\n]/.test(s)?'"'+String(s).replace(/"/g,'""')+'"':s;
+     const rows=d.list.map((e,i)=>{
+       const r=[e.cidr||e.ip, e.cidr?"ipv4_cidr":"ipv4"];
+       if(f.rule)r.push(v.prefix+"-"+String(i+1).padStart(3,"0"));
+       if(f.action)r.push(v.action); if(f.proto)r.push(v.proto);
+       if(f.date)r.push(v.today); if(f.exp)r.push(v.expDate||"never");
+       if(f.sev)r.push(v.sev); if(f.src)r.push(v.source);
+       r.push(e.owner?e.owner.name:"");
+       if(f.desc)r.push(v.descOf(e));
+       return r.map(esc).join(",");});
+     return [cols.join(","),...rows].join("\n");},},
+];
+
+/* ---------- state -------------------------------------------------------- */
+let parsed=null, report=null, target="falcon", lastText="", lastName="blocklist.txt";
+const field = Object.fromEntries(FIELDS.map(([k])=>[k, ["date","action","desc"].includes(k)]));
+const $ = id => document.getElementById(id);
+
+const SAMPLE = `THREAT ADVISORY - Malicious hosting infrastructure
+Reference: SAMPLE-2026-114   Classification: TLP:AMBER
+
+Indicators of compromise
+
+Network ranges:
+  37.60.240.0/20
+  86[.]48[.]0[.]0/22
+  109[.]205[.]176[.]0/22
+  161.97.160.0/20
+  169.58.0.0/17
+
+Individual hosts observed in callback traffic:
+  37.60.245.187
+  86.48.2.154
+  104.28.235.57
+  136.87.13.102
+  73.162.44.18
+  86.142.17.203
+  45.63.34.140
+
+Associated domains:
+  update-service[.]top
+  cdn-delivery[.]xyz
+
+File hashes (SHA256):
+  9f2a1c4e8b3d5f7a0c6e2b8d4f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f68
+
+Recommended action: block the listed ranges at the network perimeter.`;
+
+/* ---------- rendering ---------------------------------------------------- */
+function el(tag,attrs,txt){const e=document.createElement(tag);
+  if(attrs)for(const k in attrs){k==="class"?e.className=attrs[k]:e.setAttribute(k,attrs[k]);}
+  if(txt!=null)e.textContent=txt; return e;}
+
+function renderTargets(){
+  const box=$("targets"); box.textContent="";
+  for(const t of TARGETS){
+    const lab=el("label",{class:"tgt"+(t.id===target?" on":"")});
+    const r=el("input",{type:"radio",name:"tgt",value:t.id}); r.checked=t.id===target;
+    r.addEventListener("change",()=>{target=t.id;renderTargets();renderFields();render();});
+    lab.append(r, el("div",{class:"cat"},t.cat), el("div",{class:"nm"},t.nm), el("div",{class:"ds"},t.ds));
+    box.append(lab);
+  }
+}
+function renderFields(){
+  const t=TARGETS.find(x=>x.id===target), box=$("fields"); box.textContent="";
+  for(const [k,label] of FIELDS){
+    const ok=t.fields.includes(k);
+    const lab=el("label",{class:"fld"+(ok?"":" off")});
+    const c=el("input",{type:"checkbox"}); c.checked=ok&&field[k]; c.disabled=!ok;
+    c.addEventListener("change",()=>{field[k]=c.checked;render();});
+    lab.append(c, el("span",null,label)); box.append(lab);
+  }
+  $("fieldNote").textContent = t.fields.length
+    ? "Fields the target file supports. Greyed options do not apply to this format."
+    : t.nm+" accepts addresses only, so no extra fields are written.";
+}
+function renderStats(){
+  const s=$("stats"); s.textContent="";
+  const d=[["Ranges",parsed?parsed.cidrs.length:0,""],
+           ["Host IPs",report?report.standalone.length:0,""],
+           ["Inside a range",report?report.inRange.length:0,"dup"],
+           ["Flagged",report?report.flagged.length:0,"flag"],
+           ["Domains",parsed?parsed.domains.length:0,""],
+           ["Hashes",parsed?(parsed.sha256.length+parsed.sha1.length+parsed.md5.length):0,""],
+           ["If expanded",report?report.expanded.toLocaleString():0,""]];
+  for(const [l,n,cls] of d){
+    const c=el("div",{class:"stat"+(cls&&n?" "+cls:"")});
+    c.append(el("div",{class:"n"},String(n)), el("div",{class:"l"},l)); s.append(c);
+  }
+}
+function buildList(){
+  const t=TARGETS.find(x=>x.id===target);
+  const expand = $("oExpand").checked || t.forceExpand;
+  const dropRed = $("oDropRedundant").checked;
+  const dropFlag = $("oFlagged").checked;
+  let list=[];
+  if(expand){
+    for(const c of report.cidrInfo)
+      for(let n=c.base;n<c.base+c.count;n++) list.push({ip:toIp(n),owner:c.owner,from:c.cidr});
+  } else {
+    for(const c of report.cidrInfo) list.push({cidr:c.cidr,owner:c.owner});
+  }
+  for(const h of report.standalone){
+    if(dropFlag && h.owner && RISK[h.owner.kind][0]!=="g") continue;
+    list.push({ip:h.ip,owner:h.owner});
+  }
+  if(!dropRed && !expand)
+    for(const r of report.inRange) list.push({ip:r.ip,owner:classify(r.ip),from:r.parent});
+  return {list};
+}
+function render(){
+  renderStats();
+  if(!parsed){ $("outPre").textContent="Paste an advisory and select Extract indicators."; return; }
+  const t=TARGETS.find(x=>x.id===target);
+  const d=buildList();
+  const days=+$("vExp").value||0, now=new Date();
+  const exp=days?new Date(now.getTime()+days*864e5):null;
+  const v={prefix:$("vPrefix").value.trim()||"BLOCK", source:$("vSource").value.trim()||"advisory",
+    action:$("vAction").value, proto:$("vProto").value, sev:$("vSev").value,
+    today:now.toISOString().slice(0,10), todayIso:now.toISOString().replace(/\.\d+Z$/,"Z"),
+    expDate:exp?exp.toISOString().slice(0,10):null, expIso:exp?exp.toISOString().replace(/\.\d+Z$/,"Z"):null,
+    descOf:e=>[$("vSource").value.trim()||"advisory", e.from?("from "+e.from):null,
+               e.owner?e.owner.name:null].filter(Boolean).join(" | ")};
+
+  lastText = d.list.length ? t.build(d,field,v) : "";
+  lastName = ($("vPrefix").value.trim()||"blocklist").toLowerCase().replace(/[^a-z0-9._-]+/g,"-")+"."+t.ext;
+  $("outPre").textContent = lastText || "Nothing to write. Every indicator was excluded by the handling options.";
+  $("outMeta").textContent = d.list.length.toLocaleString()+" entries \u00b7 "+
+    (new Blob([lastText]).size/1024).toFixed(1)+" KB \u00b7 "+lastName;
+
+  /* chips */
+  const ch=$("chips"); ch.textContent="";
+  const kinds={};
+  for(const e of d.list) if(e.owner) kinds[e.owner.name]=(kinds[e.owner.name]||0)+1;
+  for(const [n,c] of Object.entries(kinds).sort((a,b)=>b[1]-a[1]).slice(0,7)){
+    const kind=OWNERS.find(o=>o[0]===n)[1];
+    ch.append(el("span",{class:"chip "+RISK[kind][0]},n+" \u00d7"+c.toLocaleString()));
+  }
+
+  /* notes */
+  const nb=$("notes"); nb.textContent="";
+  if(d.list.length>10000){
+    const n=el("div",{class:"note crit"});
+    n.append(el("strong",null,"Large upload. "),
+      document.createTextNode(d.list.length.toLocaleString()+" entries. Most consoles ingest around 1,000 per minute and reject very large files, so split this before uploading. Where the platform accepts CIDR, send the ranges instead."));
+    nb.append(n);
+  }
+  if($("oFlagged").checked && report.flagged.length){
+    const n=el("div",{class:"note"});
+    n.append(el("strong",null,report.flagged.length+" addresses excluded. "),
+      document.createTextNode("These sit on shared cloud, CDN or ISP infrastructure rather than attacker-controlled hosting. Review them in the Inspector before blocking."));
+    const ul=el("ul");
+    for(const f of report.flagged.slice(0,8)) ul.append(el("li",null,f.ip+"  \u2014  "+f.owner.name));
+    n.append(ul); nb.append(n);
+  }
+  if(report.inRange.length && $("oDropRedundant").checked){
+    const n=el("div",{class:"note"});
+    n.append(el("strong",null,report.inRange.length+" redundant entries dropped. "),
+      document.createTextNode("These host addresses already fall inside a listed range."));
+    nb.append(n);
+  }
+  renderInspector(d);
+}
+function renderInspector(d){
+  const tb=$("inspTable"); tb.textContent="";
+  const head=el("tr");
+  for(const h of ["Indicator","Size","Registrant","Assessment"]) head.append(el("th",null,h));
+  const thead=el("thead"); thead.append(head); tb.append(thead);
+  const body=el("tbody");
+  const rows=[...report.cidrInfo.map(c=>({v:c.cidr,n:c.count,o:c.owner})),
+              ...report.standalone.map(h=>({v:h.ip,n:1,o:h.owner}))];
+  for(const r of rows){
+    const tr=el("tr");
+    tr.append(el("td",null,r.v), el("td",null,r.n.toLocaleString()));
+    tr.append(el("td",null,r.o?r.o.name:"\u2014"));
+    const td=el("td");
+    if(r.o){const [sev,msg]=RISK[r.o.kind];
+      td.append(el("span",{class:"sev "+sev}), el("span",{class:"owner"},msg));}
+    else td.append(el("span",{class:"owner"},"Not in the built-in reference. Confirm with RDAP."));
+    tr.append(td); body.append(tr);
+  }
+  tb.append(body);
+}
+
+/* ---------- actions ------------------------------------------------------ */
+function doParse(){
+  const raw=$("src").value;
+  if(!raw.trim()){ $("parseNote").textContent="Paste some advisory text first."; return; }
+  parsed=extract(raw); report=analyse(parsed);
+  const total=parsed.cidrs.length+parsed.hosts.length;
+  $("parseNote").textContent=total?("Found "+total+" network indicators."):"No IP indicators found in that text.";
+  render();
+}
+$("btnParse").addEventListener("click",doParse);
+$("btnSample").addEventListener("click",()=>{$("src").value=SAMPLE;doParse();});
+$("btnClear").addEventListener("click",()=>{$("src").value="";parsed=report=null;
+  $("parseNote").textContent="";$("chips").textContent="";$("notes").textContent="";
+  $("inspTable").textContent="";render();});
+$("fileIn").addEventListener("change",e=>{const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();r.onload=()=>{$("src").value=r.result;doParse();};r.readAsText(f);});
+for(const id of ["vPrefix","vSource","vAction","vProto","vSev","vExp","oExpand","oDropRedundant","oFlagged"])
+  $(id).addEventListener("input",()=>{if(parsed)render();});
+$("btnCopy").addEventListener("click",async()=>{
+  if(!lastText)return;
+  try{await navigator.clipboard.writeText(lastText);
+    $("btnCopy").textContent="Copied";setTimeout(()=>$("btnCopy").textContent="Copy",1400);}
+  catch{ $("btnCopy").textContent="Select the text instead";setTimeout(()=>$("btnCopy").textContent="Copy",2200);} });
+for(const b of document.querySelectorAll(".tab"))
+  b.addEventListener("click",()=>{
+    for(const o of document.querySelectorAll(".tab"))o.classList.toggle("on",o===b);
+    $("viewOut").hidden=b.dataset.view!=="out"; $("viewInsp").hidden=b.dataset.view!=="insp";});
+
+/* Saving a file.
+   On claude.ai the sandbox blocks <a download>, so the host downloads capability is used.
+   Anywhere else (GitHub Pages, a local file, your own server) the Blob path below works. */
+(async()=>{
+  const btn=$("btnDl");
+  const dl = await (window.claude?.use?.("downloads") ?? null);
+  const save = dl
+    ? (fn,txt) => dl.save({filename:fn,data:txt})
+    : (fn,txt) => new Promise(res=>{
+        const url=URL.createObjectURL(new Blob([txt],{type:"text/plain;charset=utf-8"}));
+        const a=document.createElement("a"); a.href=url; a.download=fn;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(()=>{URL.revokeObjectURL(url);res();},800);
+      });
+  btn.hidden=false;
+  btn.addEventListener("click",async()=>{
+    if(!lastText) return;
+    try{ await save(lastName,lastText); btn.textContent="Saved"; }
+    catch{ btn.textContent="Save declined"; }
+    setTimeout(()=>btn.textContent="Download",1600);
+  });
+})();
+
+/* theme toggle */
+(function(){
+  const b=el("button",{class:"btn sm"},"Theme");
+  b.addEventListener("click",()=>{
+    const cur=document.documentElement.getAttribute("data-theme")
+      || (matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
+    document.documentElement.setAttribute("data-theme",cur==="dark"?"light":"dark");});
+  $("themeBox").append(b);
+})();
+
+$("src").value=SAMPLE; doParse();
+</script>
+</body>
+</html>
